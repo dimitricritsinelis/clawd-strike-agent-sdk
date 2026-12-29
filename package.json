@@ -20,6 +20,6 @@
     "url": "https://github.com/dimitricritsinelis/clawd-strike-agent-sdk.git"
   },
   "devDependencies": {
-    "playwright": "^1.58.2"
+    "playwright": "1.58.2"
   }
 }

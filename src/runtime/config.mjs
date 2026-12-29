@@ -51,7 +51,8 @@ async function resolveConfig(mode) {
     maxStepsPerEpisode: number("MAX_STEPS_PER_EPISODE", file.maxStepsPerEpisode ?? 2400, 1, true),
     batchEpisodes: number("BATCH_EPISODES", file.batchEpisodes ?? 5, 1, true),
     targetEpisodes: number("BASELINE_DEATHS", file.baselineDeaths ?? 5, 1, true),
-    requiredSmokeDeaths: number("REQUIRED_DEATHS", file.requiredSmokeDeaths ?? 1, 1, true),
+    requiredSmokeRuns: number("REQUIRED_RUNS", file.requiredSmokeRuns ?? file.requiredSmokeDeaths ?? 1, 1, true),
+    requiredSmokeDeaths: number("REQUIRED_DEATHS", 0, 0, true),
     smokeMaxSteps: number("SMOKE_MAX_STEPS", file.smokeMaxSteps ?? 2400, 1, true),
     outputDir: path.resolve(ROOT, output),
     userNotes: env("USER_NOTES", file.userNotes ?? "")

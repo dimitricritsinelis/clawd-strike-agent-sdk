@@ -9,10 +9,16 @@ on:
 
 jobs:
   contract-and-smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Keep the preinstalled Chromium and OS libraries paired with package.json.
+    container: mcr.microsoft.com/playwright:v1.58.2-noble
+    permissions:
+      contents: read
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v4
         with:
@@ -23,9 +29,29 @@ jobs:
           node-version: 20
           cache: pnpm
 
-      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - run: pnpm ci:check
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm smoke:no-context
+
+      # Exercise the matching public game revision without writing live scores.
+      - name: Check out the game for the assault and retry test
+        uses: actions/checkout@v4
+        with:
+          repository: dimitricritsinelis/clawd-strike
+          ref: 5d4af963f08fdf4a29d5cf1f900e23197312a89b
+          path: game
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: game/.nvmrc
+
+      - run: pnpm --dir game install --frozen-lockfile
+      - name: Play a complete run and retry on the isolated game
         env:
-          BASE_URL: https://clawd-strike.vercel.app/
+          BASE_URL: http://127.0.0.1:5174/
+        run: |
+          pnpm --dir game/apps/client exec vite --host 127.0.0.1 --port 5174 --strictPort &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused "$BASE_URL" --output /dev/null
+          pnpm smoke:no-context

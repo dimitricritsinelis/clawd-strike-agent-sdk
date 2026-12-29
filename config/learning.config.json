@@ -4,7 +4,7 @@
   "modelName": "visible-target",
   "headless": true,
   "watchMode": false,
-  "attemptBudget": 10,
+  "attemptBudget": 15,
   "timeBudgetMinutes": 20,
   "learningEnabled": true,
   "userNotes": "",
@@ -14,6 +14,6 @@
   "baselineDeaths": 5,
   "outputDir": "output/self-improving-runner",
   "baselineOutputDir": "output/baseline",
-  "requiredSmokeDeaths": 1,
+  "requiredSmokeRuns": 1,
   "smokeMaxSteps": 2400
 }

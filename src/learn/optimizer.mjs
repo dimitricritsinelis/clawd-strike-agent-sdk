@@ -313,7 +313,7 @@ export function aggregateEpisodes(episodes) {
     firstKillEpisode,
     bestScore: scores.length === 0 ? 0 : scores[scores.length - 1],
     medianScore: median(scores),
-    meanScore: mean(scores),
+    meanScore: scores.length ? mean(scores) : null,
     scoreStdDev: Number(stddev(scores).toFixed(3)),
     meanSurvivalTimeS: mean(survivals),
     survivalStdDev: Number(stddev(survivals).toFixed(3)),

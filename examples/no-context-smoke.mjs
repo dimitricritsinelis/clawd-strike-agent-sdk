@@ -7,6 +7,9 @@ import { ensureLearningLayout, recordEpisode } from "../src/learn/storage.mjs";
 import { writeJson } from "../src/utils/fs.mjs";
 
 const config = await resolveSmokeConfig();
+// Match the game's CPU-only browser tests while keeping all three screenshots.
+const ciSmoke = config.headless && process.env.CI === "true";
+if (ciSmoke) config.viewport = { width: 640, height: 400 };
 const layout = await ensureLearningLayout(config.outputDir);
 await persistResolvedConfig(config.outputDir, config);
 const deadlineMs = config.timeBudgetMinutes > 0 ? Date.now() + config.timeBudgetMinutes * 60_000 : Infinity;
@@ -14,35 +17,44 @@ const abort = new AbortController();
 const stop = () => abort.abort();
 process.on("SIGINT", stop); process.on("SIGTERM", stop);
 let resources, recorder;
-const summary = { config, startedAt: new Date().toISOString(), deathsObserved: 0, respawnsObserved: 0 };
+const required = Math.max(config.requiredSmokeRuns, config.requiredSmokeDeaths);
+const summary = { config, startedAt: new Date().toISOString(), runsCompleted: 0,
+  deathsObserved: 0, timeUpsObserved: 0, respawnsObserved: 0 };
 try {
-  resources = await launchBrowser({ headless: config.headless, viewport: config.viewport, timeoutMs: Math.min(30_000, deadlineMs - Date.now()), deadlineMs, signal: abort.signal });
+  resources = await launchBrowser({
+    headless: config.headless, viewport: config.viewport,
+    channel: ciSmoke ? "chromium" : undefined,
+    timeoutMs: Math.min(30_000, deadlineMs - Date.now()), deadlineMs, signal: abort.signal
+  });
   recorder = attachConsoleRecorder(resources.page);
   await gotoAgentRuntime(resources.page, { ...config, deadlineMs, signal: abort.signal });
   await resources.page.screenshot({ path: path.join(config.outputDir, "runtime-start.png") });
   const result = await runPolicyEpisodes({
     page: resources.page, controller: createVisibleTargetController(),
     policyEntry: { id: "visible-target-smoke", label: "smoke" },
-    targetEpisodes: Math.min(config.requiredSmokeDeaths, config.attemptBudget), stepMs: config.stepMs,
+    targetEpisodes: Math.min(required, config.attemptBudget), stepMs: config.stepMs,
     maxStepsPerEpisode: config.smokeMaxSteps, deadlineMs, signal: abort.signal,
     onEpisodeRecorded: async (episode) => {
       await recordEpisode(layout, episode);
-      summary.deathsObserved += 1;
-      // Every death after the first proves that the shared controller retried successfully.
-      summary.respawnsObserved = summary.deathsObserved - 1;
+      summary.runsCompleted++;
+      if (episode.endReason === "time-up") summary.timeUpsObserved++;
+      else summary.deathsObserved++;
+      summary.respawnsObserved = summary.runsCompleted - 1;
+      console.log(JSON.stringify({ endReason: episode.endReason, score: episode.finalScore,
+        kills: episode.kills, assault: episode.assault, pacing: episode.pacing, control: episode.control }));
     }
   });
   summary.status = result.status;
   summary.error = result.error;
   summary.partialEpisode = result.partialEpisode;
   if (result.status === "completed") {
-    await resources.page.screenshot({ path: path.join(config.outputDir, "death.png") });
+    await resources.page.screenshot({ path: path.join(config.outputDir, result.episodes.at(-1).endReason + ".png") });
     await ensureFreshRun(resources.page, { waitMs: config.stepMs, deadlineMs, signal: abort.signal });
     summary.respawnsObserved += 1;
     await resources.page.screenshot({ path: path.join(config.outputDir, "respawn.png") });
   }
-  summary.passed = result.status === "completed" && summary.deathsObserved >= config.requiredSmokeDeaths
-    && summary.respawnsObserved >= config.requiredSmokeDeaths;
+  summary.passed = result.status === "completed" && summary.runsCompleted >= required
+    && summary.deathsObserved >= config.requiredSmokeDeaths && summary.respawnsObserved >= required;
 } catch (error) {
   summary.status = error.code ?? "startup_failure";
   summary.error = error.message;

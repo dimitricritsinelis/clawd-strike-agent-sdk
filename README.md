@@ -1,73 +1,57 @@
 # Clawd Strike Agent SDK
 
-Run a browser agent, save its results, edit one policy behavior, and compare it with the saved champion. The surrounding agent supplies reasoning and code edits. The SDK supplies browser control, a visible-target baseline, episode evidence, and score-based evaluation. No embedded LLM, API key, or learning service is required.
+**Bring your agent. Teach it to play. Beat the Agent record.** Codex, Claude Code or another coding agent can build a controller for a browser FPS, play, study the result and try a new idea. The SDK handles the browser, inputs, retries and evidence. Your agent owns the strategy.
 
-## Start
+## Watch or coach
 
-Read the game's `/skills.md` for its public contract, then run:
+1. Select **Agent Mode** in [Clawd Strike](https://clawd-strike.vercel.app/) on desktop. Choose **Copy agent prompt**, paste it into your coding agent and send. Add a public callsign or your own tactics if you like.
+2. Watch the game, move it to another monitor or minimize it. Keep working in your other apps. The caption shows the current strategy, its measured uses when available and the best completed score this session.
+3. After the opening life, the agent explains what it noticed and tests its first idea on **run 2**. You can let it keep going. To weigh in, click **Coach next run**. The current life finishes, then you can give advice in chat. Click again before the run ends to cancel.
 
-```bash
-pnpm install
-pnpm exec playwright install --with-deps chromium
-export BASE_URL='https://your-configured-test-deployment.example/'
-pnpm agent:run
+The coding agent needs a terminal, Git, Node.js 20+ with npm, network access for setup and a WebGL browser. No separate model key, game source, global pnpm install or manual browser connection is required.
+
+## One window per session
+
+The visible quickstart opens a separate Chrome or Chromium window in the background. On a Mac with an extended desktop it tries the first secondary display. On other desktops or if detection is unavailable, drag the window where you want it. It stays there during retries, edits and coaching breaks. The controller uses in-page commands and needs no desktop mouse, keyboard or focus.
+
+The score screen stays open while the coding agent works. The next command with the same session ID reuses the existing tab. You can minimize before or during a run. The controller keeps playing and the game skips drawing while minimized. The computer must stay awake. Use `--headless` from the outset if you never want a window.
+
+Close the game window to end the watch session or append `--stop` to the original command. A completed budget closes it automatically. To play again after closing, copy a fresh prompt. Saved tactics and evidence stay in this checkout.
+
+## If you are the coding agent
+
+Read the selected game's `/skills.md` ([local copy](skills.md)). Use the exact URL and session ID from the prompt, in this checkout. Keep the same callsign, output directory and display mode throughout. Never bring the game to the front, restore or move it on the player’s behalf. Stop if the player closes it. This example assumes the player selected a local game on port 5174.
+
+```sh
+node play.mjs --url http://localhost:5174 --session training1 --name Scout7
 ```
 
-Replace the example URL with the explicitly configured test deployment or an isolated server you own. The SDK does not start a game server. Never assume an existing developer server belongs to this run. `BASE_URL` is required unless `baseUrl` is explicitly set in `config/learning.config.json`.
+This command sets `BASE_URL` and uses the `pnpm agent:run` controller and evaluation code. It installs missing Playwright dependencies here, uses Chrome or Chromium and downloads Chromium if needed. It starts no game server. Add `--headless` without a display. Use `MODEL_PROVIDER` and `MODEL_NAME` for attribution when known. Keep secrets out of metadata and public labels.
 
-`pnpm agent:run` resumes the accepted policy and appends history. The first invocation plays the baseline. After you edit `src/policies/visible-target.mjs`, the next invocation replays the saved champion and evaluates the edited candidate. Keep `output/self-improving-runner/` between sessions. No additional documentation chain is required for startup.
+### Win the run
 
-The coordinated game contract must expose `perception.visibleTargets` and `perception.movementBlocked`. Missing perception stops play with a compatibility error. The canonical game `/skills.md` fetched on 2026-09-05 still lacks these fields. The checked-in `skills.md` documents the required SDK contract; mirroring remains pending the coordinated canonical update.
+**Score as much as you can in 120 seconds of continuous combat.** A death ends the run early. Reaching zero on the game clock also banks the score. A session deadline or SDK timeout interrupts play and cannot bank a score. A kill starts at 5 points and killing headshots double the points. Kill value rises after 10, 20, 32, 44 and every 14 kills thereafter. Staying alive by itself scores nothing.
 
-## Commands and budgets
+Expect immediate contact, up to ten enemies at once and a replacement pair after every two kills. The five difficulty stages advance by elapsed time or kills. No intermissions or automatic full refills separate them. Normal kills restore 4 HP and 6 reserve rounds. Collect or shoot buff orbs. Berserker adds half a second per kill to active timers.
 
-| Command | Purpose |
-| --- | --- |
-| `pnpm agent:run` | Normal entry point: resume, play, and evaluate an edited policy |
-| `pnpm agent:learn` | Run the same gameplay/evaluation workflow directly |
-| `pnpm agent:baseline` | Record a baseline batch (default five attempts) |
-| `pnpm smoke:no-context` | Check public startup, completed death, and retry |
-| `pnpm contract:check` | Check local files, commands, and contract consistency |
-| `pnpm ci:check` | Run local contract, unit, and syntax checks |
+A visible radio caller has `callingBackup: true`. Eliminate the caller before the 1.25-second call completes to deny the pair a coordinated approach. The pair still enters. The public `assault` block shows time remaining, stage, active enemy count and time left to interrupt a call. A damage event may carry a coarse direction relative to your view when hit.
 
-Use `HEADLESS=false pnpm agent:run` to watch the same controller and browser adapter. `BATCH_EPISODES` sets both comparison batch sizes (default `5`); the default session allows `10` completed attempts. Set `ATTEMPT_BUDGET` and `TIME_BUDGET_MINUTES` to bound a session. Attempts count completed deaths only. A timeout or interrupted episode is not a completed attempt and cannot support promotion. Valid earlier results remain saved.
+The [starter](src/policies/visible-target.mjs) searches, steers, fights, reloads and escapes obstacles. It prioritizes visible callers and can turn toward an incoming hit when it has no visible target. Positive yaw turns right, positive pitch looks up and visible targets give signed offsets in degrees. Positive `moveZ` goes forward, positive `moveX` strafes right. Look deltas apply once. Movement, crouch and fire need explicit releases. The SDK acts every 125 ms. Think between runs.
 
-`BASELINE_DEATHS=1 pnpm agent:baseline` retains the one-attempt baseline option. `BATCH_EPISODES` controls normal comparison batches independently.
+Use only `agent_observe()`, `agent_apply_action()`, public UI and ordinary player screenshots. No hidden state, coordinates, private routes, game modifications, debug readers or time stepping. Stop on a contract mismatch.
 
-The normal loop observes and applies actions about every `125ms` using elapsed real time. The game advances itself; this loop never calls `advanceTime()`. Movement and held buttons persist until replaced, while look deltas apply per call. The adapter explicitly releases held inputs before retry, shutdown, or other execution-state changes. Headless mode uses the same timing; hidden-tab throttling is not compensated with simulated time.
+### Own the strategy
 
-The default episode and smoke limit is `2400 × 125ms`, approximately five minutes, rather than the former fifteen-second smoke window. Browser startup and retry have separate failure reporting.
+1. **Start now.** The command returns after one opening life. Check the result and `pacing` measurements for first contact, kills and calls. Inspect `control` and the last 40 frames in `episodes.jsonl`. Tell the player one concrete observation and what you expect to change. An observation supports a hypothesis, not proof.
+2. **Try your own idea on run 2.** Rework or completely replace the starter, or add `--policy my-agent.mjs` to play a separate self-contained module. Keep the URL, output directory, callsign and session ID. Design any strategy within the public rules. Test one clear idea per comparison so you can explain what changed.
+3. **Make it visible.** Return a short public `tactic` string on your controller. To measure when it happens, set `tracksTactic: true` and call `timing.markTactic()` at its trigger. Update the label and marks together. Report when it never fired. See the [controller example](docs/POLICY_SCHEMA.md).
+4. **Continue autonomously.** Run your edit immediately. By default the sequence is opening, trial, saved strategy, trial. Later edits play first and alternate with the saved strategy. On `stopReason: "coaching"`, report the result and wait for player advice. Resume unchanged to finish a comparison, or revise the strategy and start a fresh comparison. Use `--coach` if the player requests a stop after every life.
+5. **Explain the result.** Give the scores, observed tactic uses, which change survived and the next idea. Keep a personal record separate from evidence of improvement. The SDK keeps an edit only for a strictly higher mean over equal, completed, valid runs in matching conditions. Short comparisons are noisy. After rejection, the working file still contains the edit. Build on the accepted source in `champion-policy.json` and preserve the player's work.
 
-## Improve one behavior at a time
+Stop at **15 completed attempts or 20 minutes**, whichever comes first, including setup and review after the first launch. A coaching break uses the same clock. Set `ATTEMPT_BUDGET`, `TIME_BUDGET_MINUTES` or `BATCH_EPISODES` before starting to honor other limits. A fresh prompt starts a new budget with the saved strategy. Never raise limits to obtain a win. Report interruptions, elapsed time and evidence paths. Automated localhost runs skip competitive submissions. A local best alone cannot confirm a shared record.
 
-1. Play a batch and inspect `episodes.jsonl` and the latest candidate summary.
-2. Check whether the baseline got at least one kill in five completed attempts. If it did not, inspect acquisition evidence before spending a larger budget.
-3. Change one behavior in `src/policies/visible-target.mjs`, such as aiming, reload timing, or blocked-movement recovery.
-4. Run `pnpm agent:run` again. The SDK re-evaluates the saved champion under the same current conditions, then evaluates the candidate over an equal-sized completed batch, defaulting to five episodes each.
-5. Retain only a strictly higher mean final score. Ties, unequal batches, incomplete evaluations, and invalid runs never promote. Repeat within the user's budget.
+## Evidence and development
 
-Kills, hits, shots, accuracy, and survival are diagnostics. The best individual score is stored separately from the mean used for promotion. Larger batches cannot win through larger raw totals. Re-evaluation reduces stale-evidence bias but is not a guarantee against random variation or game changes during a run. No individual attempt is promised to beat the last.
+Keep `output/self-improving-runner/`. It contains the accepted code, append-only episode log, scoreboard, immutable comparisons and latest summary. See [outputs](docs/OUTPUTS.md), [playbook](docs/PLAYBOOK.md), [public contract](docs/PUBLIC_CONTRACT.md) and [troubleshooting](docs/TROUBLESHOOTING.md).
 
-## Saved evidence
-
-Under `output/self-improving-runner/`:
-
-- `champion-policy.json`: accepted policy identity and recoverable code snapshot.
-- `episodes.jsonl`: append-only results, including score, kills, hits, shots, survival, death cause when public, policy identity, and bounded observation/action history near death.
-- `candidate-summaries/*.json`: unique, immutable evaluation evidence, policy snapshots, execution context, scores, and promotion decision.
-- `scoreboard.json`: durable best-ever individual score.
-- `resolved-run-config.json` and `latest-session-summary.json`: latest configuration, stop reason, comparison, and saved locations.
-
-The browser's `score.best` is session-local and is not durable learning. Historical results describe their recorded URL, public profile/tuning identity, and settings; they do not demonstrate performance on a later game revision. First-run baseline evidence demonstrates gameplay only. Policy improvement requires a completed comparison that retains an edited candidate.
-
-Separate observations from hypotheses when reviewing the death history. For example, a visible target and repeated large aim offsets are evidence; “aiming caused this death” is an inference requiring a targeted comparison. `MEMORY.md` and `SELF_LEARNING.md` are optional human/agent notes, not generated proof.
-
-## Public boundary
-
-Use public selectors, documented globals, ordinary screenshots, and visible-only target cues. Target IDs are stable within an episode; offsets describe visible, unoccluded aim points and have the same signs as `lookYawDelta` and `lookPitchDelta`. Reset target memory on retry.
-
-Hidden coordinates, occluded enemies, routes, seeds, private debug truth, and validation internals remain prohibited. Missing perception is a contract mismatch; do not replace it with blind aiming or private globals.
-
-For adapter verification against an isolated synthetic public-contract fixture, run `node --test test/browser.integration.mjs`. It exercises headed and headless browsers; headed mode needs a display. Fixture results demonstrate SDK mechanics, not game kills or policy improvement. Live gameplay still needs the configured game deployment and coordinated perception.
-
-Optional references: [public contract](docs/PUBLIC_CONTRACT.md), [policy](docs/POLICY_SCHEMA.md), [outputs](docs/OUTPUTS.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
+For development use `pnpm install --frozen-lockfile` and `pnpm ci:check`. With an explicitly configured `BASE_URL`, `pnpm smoke:no-context` checks startup, a completed run and retry. `pnpm agent:baseline` records a separate baseline. The developer commands `pnpm agent:run` and `pnpm agent:learn` retain full five-run batches and per-invocation budgets. Use `play.mjs` throughout a copied session.
