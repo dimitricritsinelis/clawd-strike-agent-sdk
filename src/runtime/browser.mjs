@@ -1,5 +1,6 @@
 import path from "node:path";
 import {
+  ASSAULT_DURATION_S,
   PUBLIC_AGENT_ALLOWED_NAME_REGEX,
   PUBLIC_AGENT_API_VERSION,
   PUBLIC_AGENT_CONTRACT,
@@ -9,6 +10,7 @@ import {
   PUBLIC_AGENT_SUPPORTED_GLOBALS
 } from "./contract.mjs";
 import { ensureDir } from "../utils/fs.mjs";
+import { secondaryDisplay } from "./display.mjs";
 
 export const DEFAULT_AGENT_NAME = "StarterAgent";
 export const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
@@ -51,6 +53,39 @@ export function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// A new blank page normally activates Chrome. Create the very first target
+// in the background instead, in this SDK process's own isolated context.
+// Do not resize, activate or otherwise reposition it again on retries.
+async function createGameWindow(browser, context, viewport, timeout) {
+  const cdp = await browser.newBrowserCDPSession();
+  try {
+    const { browserContextIds } = await cdp.send("Target.getBrowserContexts");
+    if (browserContextIds.length !== 1) throw new Error("Expected one isolated game context.");
+    const work = await secondaryDisplay();
+    const width = Math.min(viewport.width, work?.width ?? viewport.width);
+    const height = Math.min(viewport.height + 88, work?.height ?? viewport.height + 88);
+    const position = work ? {
+      left: work.left + Math.floor((work.width - width) / 2),
+      top: work.top + Math.floor((work.height - height) / 2)
+    } : {};
+    const [page] = await Promise.all([
+      context.waitForEvent("page", { timeout: timeout() }),
+      cdp.send("Target.createTarget", {
+        url: "about:blank", browserContextId: browserContextIds[0],
+        newWindow: true, background: true, width, height, ...position
+      })
+    ]);
+    // Let the document report actual visibility and focus. Playwright's
+    // default focus emulation otherwise masks some minimized states.
+    const tab = await context.newCDPSession(page);
+    await tab.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await tab.detach();
+    return page;
+  } finally {
+    await cdp.detach();
+  }
+}
+
 export async function launchBrowser(options = {}) {
   const { chromium } = await import("playwright");
   const { headless = true, viewport = DEFAULT_VIEWPORT, timeoutMs = 30_000 } = options;
@@ -63,8 +98,8 @@ export async function launchBrowser(options = {}) {
 
   try {
     remainingStartupMs(deadlineMs, options.signal);
-    const context = await browser.newContext({ viewport });
-    const page = await context.newPage();
+    const context = await browser.newContext({ viewport: headless ? viewport : null });
+    const page = headless ? await context.newPage() : await createGameWindow(browser, context, viewport, timeout);
     remainingStartupMs(deadlineMs, options.signal);
     return { browser, context, page };
   } catch (error) {
@@ -150,29 +185,37 @@ export function attachConsoleRecorder(page) {
   };
 }
 
-export async function readState(page) {
-  const state = await page.evaluate(() => {
-    const read = () => {
-      if (typeof window.agent_observe === "function") return window.agent_observe();
-      if (typeof window.render_game_to_text === "function") return window.render_game_to_text();
-      return null;
-    };
-
-    const raw = read();
-    if (typeof raw !== "string") return null;
-
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  });
-
-  if (!state || typeof state !== "object") {
-    throw compatibilityError("Documented agent state is unavailable or malformed.");
+// Keep browser diagnostics separate from the public payload sent to a policy.
+export async function readState(page, sample = {}) {
+  const { raw, visibility } = await page.evaluate(() => ({
+    raw: typeof window.agent_observe === "function" ? window.agent_observe() : null,
+    visibility: document.visibilityState
+  }));
+  sample.visibility = visibility;
+  sample.minimized = minimizedPages.has(page);
+  if (typeof raw !== "string") throw compatibilityError("Required window.agent_observe() must return a JSON string.");
+  let state;
+  try { state = JSON.parse(raw); }
+  catch { throw compatibilityError("window.agent_observe() returned malformed JSON."); }
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    throw compatibilityError("window.agent_observe() must describe an observation object.");
   }
-
   return state;
+}
+
+// The game publishes a record asynchronously after death. Give a potential
+// record a chance to appear before closing the tab. Only read the public board.
+export async function observeRecordAfterDeath(page, episode, deadlineMs, signal) {
+  const until = Math.min(deadlineMs, Date.now() + 3000);
+  let record = episode.sharedChampion ?? null;
+  while (episode.finalScore > (record?.score ?? 0) && !signal?.aborted && Date.now() < until) {
+    await delay(Math.min(125, until - Date.now()));
+    if (signal?.aborted || Date.now() >= until) break;
+    const state = await readState(page).catch(() => null);
+    if (!state || !isDead(state)) break;
+    record = state.sharedChampion ?? record;
+  }
+  return record;
 }
 
 export async function getAgentApiStatus(page) {
@@ -196,55 +239,30 @@ export function isDead(state) {
   return state?.gameplay?.alive === false || state?.gameplay?.gameOverVisible === true;
 }
 
-export async function waitForRuntimeReady(page, options = {}) {
-  const { timeoutMs = 90_000 } = options;
-
-  await page.waitForFunction(() => {
-    const read = () => {
-      if (typeof window.agent_observe === "function") return window.agent_observe();
-      if (typeof window.render_game_to_text === "function") return window.render_game_to_text();
-      return null;
-    };
-
-    const raw = read();
-    if (typeof raw !== "string") return false;
-
-    try {
+async function waitForPublicRuntime(page, timeoutMs, requireAlive) {
+  try {
+    await page.waitForFunction((alive) => {
+      if (typeof window.agent_observe !== "function") return false;
+      const raw = window.agent_observe();
+      if (typeof raw !== "string") throw new Error("Malformed public observation.");
       const state = JSON.parse(raw);
-      return state.mode === "runtime" && state.runtimeReady === true;
-    } catch {
-      return false;
-    }
-  }, undefined, { timeout: timeoutMs });
-
-  return await readState(page);
+      return state.mode === "runtime" && state.runtimeReady === true
+        && (!alive || (state.gameplay?.alive === true && state.gameplay?.gameOverVisible !== true));
+    }, requireAlive, { timeout: timeoutMs, polling: 100 });
+  } catch (error) {
+    // Distinguish a missing or malformed reader from a valid game still loading.
+    await readState(page);
+    throw error;
+  }
+  return readState(page);
 }
 
-export async function waitForRespawn(page, options = {}) {
-  const { timeoutMs = 20_000 } = options;
+export function waitForRuntimeReady(page, { timeoutMs = 90_000 } = {}) {
+  return waitForPublicRuntime(page, timeoutMs, false);
+}
 
-  await page.waitForFunction(() => {
-    const read = () => {
-      if (typeof window.agent_observe === "function") return window.agent_observe();
-      if (typeof window.render_game_to_text === "function") return window.render_game_to_text();
-      return null;
-    };
-
-    const raw = read();
-    if (typeof raw !== "string") return false;
-
-    try {
-      const state = JSON.parse(raw);
-      return state.mode === "runtime"
-        && state.runtimeReady === true
-        && state.gameplay?.alive === true
-        && state.gameplay?.gameOverVisible !== true;
-    } catch {
-      return false;
-    }
-  }, undefined, { timeout: timeoutMs });
-
-  return await readState(page);
+export function waitForRespawn(page, { timeoutMs = 20_000 } = {}) {
+  return waitForPublicRuntime(page, timeoutMs, true);
 }
 
 function remainingStartupMs(deadlineMs, signal) {
@@ -288,13 +306,14 @@ export async function gotoAgentRuntime(page, options = {}) {
     try {
       state = await gotoAgentRuntimeViaUrl(page, { ...options, deadlineMs, timeoutMs: Math.max(1, deadlineMs - Date.now()) });
     } catch (error) {
-      if (Date.now() >= deadlineMs || options.signal?.aborted) throw error;
+      if (error.code === "contract_mismatch" || Date.now() >= deadlineMs || options.signal?.aborted) throw error;
       await releaseInputs(page).catch(() => {});
       state = await gotoAgentRuntimeViaUi(page, { ...options, deadlineMs, timeoutMs: Math.max(1, deadlineMs - Date.now()) });
     }
     validatePublicObservation(state);
-    const api = await getAgentApiStatus(page);
-    if (!api.agentApplyAction) throw compatibilityError("Required window.agent_apply_action is unavailable.");
+    if (!await page.evaluate(() => typeof window.agent_apply_action === "function")) {
+      throw compatibilityError("Required window.agent_apply_action is unavailable.");
+    }
     return state;
   } catch (error) {
     await releaseInputs(page).catch(() => {});
@@ -325,6 +344,17 @@ export function validatePublicObservation(state) {
   if (perception.visibleTargets.some((target) => !target || typeof target.id !== "string"
     || !Number.isFinite(target.yawOffsetDeg) || !Number.isFinite(target.pitchOffsetDeg))) {
     throw compatibilityError("Every visible target requires a string id and finite yawOffsetDeg/pitchOffsetDeg.");
+  }
+  // Older v1 games have no assault block. Reject malformed clocks before play.
+  const assault = state.assault;
+  if (assault != null && (!Number.isFinite(assault.remainingS) || assault.remainingS < 0 || assault.remainingS > ASSAULT_DURATION_S
+    || !Number.isInteger(assault.stage) || assault.stage < 1 || assault.stage > 5
+    || !Number.isInteger(assault.enemiesAlive) || assault.enemiesAlive < 0 || assault.enemiesAlive > 10
+    || !Number.isFinite(assault.callRemainingS) || assault.callRemainingS < 0)) {
+    throw compatibilityError("Invalid assault clock, stage, population or backup countdown.");
+  }
+  if (perception.visibleTargets.some(target => target.callingBackup !== undefined && typeof target.callingBackup !== "boolean")) {
+    throw compatibilityError("Visible callingBackup flags must be boolean.");
   }
   return state;
 }
@@ -385,7 +415,9 @@ export async function clickPlayAgainIfVisible(page, { timeoutMs = 20_000 } = {})
   const visible = await button.isVisible().catch(() => false);
   if (!visible) return false;
 
-  await button.click({ timeout: Math.max(1, timeoutMs) });
+  // The regular Playwright mouse path waits for two animation frames and
+  // can activate a background window. Use the game's own public control.
+  await button.evaluate(element => element.click(), undefined, { timeout: Math.max(1, timeoutMs) });
   return true;
 }
 
@@ -425,3 +457,47 @@ export {
   PUBLIC_AGENT_STABLE_SELECTORS,
   PUBLIC_AGENT_SUPPORTED_GLOBALS
 } from "./contract.mjs";
+
+// Display only. The game never receives source code, local paths or chat text.
+export async function showAgentProgress(page, detail) {
+  await page.evaluate(payload => {
+    window.dispatchEvent(new CustomEvent("clawd:agent-progress", { detail: payload }));
+  }, detail);
+}
+
+export async function requestedCoaching(page) {
+  return page.evaluate(() =>
+    document.querySelector('[data-testid="coach-next"]')?.getAttribute("aria-pressed") === "true"
+  );
+}
+
+const minimizedPages = new WeakSet();
+// Minimized Chrome sometimes reports 'visible'. Report native minimization
+// only for rendering. Neither the policy nor the game clock reads this flag.
+export async function monitorWindow(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const { windowId } = await cdp.send("Browser.getWindowForTarget");
+  let previous, pending = false;
+  async function poll() {
+    if (pending || page.isClosed()) return;
+    pending = true;
+    try {
+      const result = await cdp.send("Browser.getWindowBounds", { windowId }).catch(() => null);
+      const minimized = result?.bounds.windowState === "minimized";
+      if (minimized !== previous) {
+        await page.evaluate(value => {
+          window.dispatchEvent(new CustomEvent("clawd:agent-minimized", { detail: value }));
+        }, minimized);
+        if (minimized) minimizedPages.add(page);
+        else minimizedPages.delete(page);
+        previous = minimized;
+      }
+    } catch { previous = undefined; }
+    finally { pending = false; }
+  }
+  await poll();
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) previous = undefined; });
+  const timer = setInterval(poll, 500);
+  page.once("close", () => clearInterval(timer));
+  return windowId;
+}

@@ -1,4 +1,5 @@
 export const PUBLIC_AGENT_API_VERSION = 1;
+export const ASSAULT_DURATION_S = 120;
 export const PUBLIC_AGENT_CONTRACT = "public-agent-v1";
 export const PUBLIC_AGENT_WORKFLOW_CONTRACT = "agentic-gameplay-v1";
 

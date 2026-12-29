@@ -110,6 +110,9 @@ async function main() {
   const skillsText = await readText("skills.md");
   for (const requiredSnippet of [
     manifest.companionRepo.url,
+    "node play.mjs --url",
+    "--session",
+    "src/policies/visible-target.mjs",
     "pnpm smoke:no-context",
     "pnpm agent:baseline",
     "pnpm agent:learn",

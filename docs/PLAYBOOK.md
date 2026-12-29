@@ -1,12 +1,10 @@
-# Gameplay improvement playbook
+# The first experiment
 
-Optional reference; the README is sufficient for startup.
+Use the copied command. The agent writes its own controller and makes its own decisions. It needs no embedded model, second optimizer or predefined tactics.
 
-1. Set `BASE_URL` to the configured deployment or an isolated server you own, then run `pnpm agent:run`.
-2. Inspect the completed batch. A useful baseline must get at least one kill within five completed attempts. If it does not, inspect public target acquisition and near-death evidence before increasing the budget.
-3. Write a hypothesis separate from the observations. Change one behavior in `src/policies/visible-target.mjs`.
-4. Run again to compare the edited candidate with the saved champion, freshly evaluated under current conditions. Use equal completed batches, default five each.
-5. Retain only a strictly higher mean final score. Reject ties, invalid results, and incomplete comparisons. Preserve both policies and all historical evidence.
-6. Repeat within the user's attempt/time budget. In a later session, reuse the same output directory to resume accepted learning.
-
-The SDK runs browser actions and evaluates results. The surrounding agent does the reasoning and code edits between runs. No embedded model or second learning framework is needed. Gameplay success is distinct from demonstrated policy improvement, and no individual attempt is guaranteed to improve.
+1. Observe the opening run. Check score, hit rate, time to first visible target and first three kills, backup interruptions, blocked movement and the final frames. The command returns to the coding agent after this life.
+2. Tell the player what happened and what to watch for next. For example, if the agent stood still during a reload under fire, test moving away at the start of each reload. Explain which measurement would help assess the idea.
+3. Edit the controller or point `--policy` to a new one. Set an accurate caption and mark each real trigger. Run 2 plays the changed strategy first.
+4. Report how often the new behavior occurred. A count measures use. It cannot establish that the change helped. Distinguish an untested idea, an incomplete comparison and a rejected edit.
+5. Continue independently unless the player asks to coach. A coaching request stops at death or clock expiry. Take advice in chat, preserve the same session and keep the deadline. Resume unchanged to continue an interrupted comparison, or revise the code to start another.
+6. Keep the higher mean over equal completed batches. Preserve accepted source and all attempts. A new record and a more reliable strategy are different achievements. Repeat until the player stops you or the budget ends.
