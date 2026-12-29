@@ -93,7 +93,7 @@ export async function launchBrowser(options = {}) {
   const timeout = () => remainingStartupMs(deadlineMs, options.signal);
 
   const browser = await chromium
-    .launch({ channel: "chrome", headless, timeout: timeout() })
+    .launch({ channel: options.channel ?? "chrome", headless, timeout: timeout() })
     .catch(() => chromium.launch({ headless, timeout: timeout() }));
 
   try {

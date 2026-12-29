@@ -7,6 +7,9 @@ import { ensureLearningLayout, recordEpisode } from "../src/learn/storage.mjs";
 import { writeJson } from "../src/utils/fs.mjs";
 
 const config = await resolveSmokeConfig();
+// Match the game's CPU-only browser tests while keeping all three screenshots.
+const ciSmoke = config.headless && process.env.CI === "true";
+if (ciSmoke) config.viewport = { width: 640, height: 400 };
 const layout = await ensureLearningLayout(config.outputDir);
 await persistResolvedConfig(config.outputDir, config);
 const deadlineMs = config.timeBudgetMinutes > 0 ? Date.now() + config.timeBudgetMinutes * 60_000 : Infinity;
@@ -18,7 +21,11 @@ const required = Math.max(config.requiredSmokeRuns, config.requiredSmokeDeaths);
 const summary = { config, startedAt: new Date().toISOString(), runsCompleted: 0,
   deathsObserved: 0, timeUpsObserved: 0, respawnsObserved: 0 };
 try {
-  resources = await launchBrowser({ headless: config.headless, viewport: config.viewport, timeoutMs: Math.min(30_000, deadlineMs - Date.now()), deadlineMs, signal: abort.signal });
+  resources = await launchBrowser({
+    headless: config.headless, viewport: config.viewport,
+    channel: ciSmoke ? "chromium" : undefined,
+    timeoutMs: Math.min(30_000, deadlineMs - Date.now()), deadlineMs, signal: abort.signal
+  });
   recorder = attachConsoleRecorder(resources.page);
   await gotoAgentRuntime(resources.page, { ...config, deadlineMs, signal: abort.signal });
   await resources.page.screenshot({ path: path.join(config.outputDir, "runtime-start.png") });
