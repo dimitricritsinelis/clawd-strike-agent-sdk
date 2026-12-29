@@ -9,8 +9,9 @@ on:
 
 jobs:
   contract-and-smoke:
-    # Playwright 1.58 cannot install Chromium on Ubuntu 26.04.
     runs-on: ubuntu-24.04
+    # Keep the preinstalled Chromium and OS libraries paired with package.json.
+    container: mcr.microsoft.com/playwright:v1.58.2-noble
     permissions:
       contents: read
     timeout-minutes: 20
@@ -28,9 +29,8 @@ jobs:
           node-version: 20
           cache: pnpm
 
-      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - run: pnpm ci:check
-      - run: pnpm exec playwright install --with-deps chromium
 
       # Exercise the matching public game revision without writing live scores.
       - name: Check out the game for the assault and retry test
